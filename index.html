@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#14161a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="คอร์ด">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="referrer" content="no-referrer">
+<title>สมุดคอร์ดของฉัน</title>
+<style>
+  :root { --bg:#14161a; --card:#1f232a; --line:#323844; --text:#eceef2; --dim:#9aa2b1; --accent:#ffb84d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 "Segoe UI","Leelawadee UI",system-ui,sans-serif; }
+  button,input { font:inherit; min-height:44px; touch-action:manipulation; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+  button { cursor:pointer; }
+  button:hover, .song:hover { border-color:var(--accent); }
+  button.on { background:var(--accent); border-color:var(--accent); color:#14161a; }
+  [hidden] { display:none !important; }
+
+  #list { max-width:1000px; margin:0 auto; padding:calc(20px + env(safe-area-inset-top)) 16px 60px; }
+  h1 { margin:0 0 12px; font-size:24px; }
+  h2 { margin:24px 0 8px; font-size:15px; color:var(--dim); font-weight:600; }
+  #q { width:100%; padding:12px 14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:8px; }
+  .song { display:flex; gap:12px; align-items:center; text-align:left; width:100%; padding:10px 14px; }
+  .num { color:var(--dim); min-width:1.6em; }
+  .title { display:block; font-weight:600; }
+  .artist { display:block; font-size:13px; color:var(--dim); }
+  .song.missing { opacity:.55; border-style:dashed; }
+
+  .note { color:var(--dim); font-size:14px; }
+  #offline { margin-top:32px; width:100%; }
+  form { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  form input { flex:1 1 200px; }
+
+  #bar { position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:calc(8px + env(safe-area-inset-top)) 12px 8px; background:var(--bg); border-bottom:1px solid var(--line); }
+  #now { flex:1 1 180px; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; }
+  #speed { width:110px; padding:0; accent-color:var(--accent); }
+  #break { display:none; }
+  #sheet { display:block; width:100%; max-width:970px; height:auto; margin:0 auto; background:#fff; }
+  #sheet.fit { max-width:100%; height:calc(100vh - var(--bar, 60px)); object-fit:contain; background:none; }
+  #nosheet { max-width:600px; margin:40px auto; padding:0 16px; }
+  @media (max-width:600px) {
+    .grid { grid-template-columns:1fr; }
+    #bar { gap:6px; padding-left:8px; padding-right:8px; }
+    #bar button { padding:8px 12px; }
+    #now { flex-basis:0; }
+    #break { display:block; width:100%; }
+    #speed { flex:1; width:auto; min-width:60px; }
+  }
+</style>
+</head>
+<body>
+
+<main id="list">
+  <h1>🎸 สมุดคอร์ดของฉัน</h1>
+  <input id="q" type="search" enterkeyhint="go" placeholder="ค้นหาชื่อเพลงหรือวง" autocomplete="off">
+  <div id="sets"></div>
+  <section id="web" hidden>
+    <h2>ค้นจาก chordtabs.in.th</h2>
+    <div class="grid" id="hits"></div>
+    <p class="note" id="webnote"></p>
+  </section>
+  <button id="offline" hidden>⬇ เก็บคอร์ดในรายการไว้ใช้ตอนไม่มีเน็ต</button>
+</main>
+
+<section id="view" hidden>
+  <nav id="bar">
+    <button id="back" title="กลับไปรายการ (Esc)">☰</button>
+    <button id="prev" title="เพลงก่อนหน้า (←)">◀</button>
+    <button id="next" title="เพลงถัดไป (→)">▶</button>
+    <span id="now"></span>
+    <span id="break"></span>
+    <button id="keep" hidden></button>
+    <button id="fit">พอดีจอ</button>
+    <button id="scroll" title="เลื่อนอัตโนมัติ (Space)">เลื่อนเอง</button>
+    <input id="speed" type="range" min="5" max="80" title="ความเร็วการเลื่อน">
+  </nav>
+  <img id="sheet" alt="">
+  <div id="nosheet" hidden>
+    <p id="why"></p>
+    <p><button id="find">ค้นหาเวอร์ชันอื่น</button></p>
+    <form id="fix">
+      <input name="img" type="url" placeholder="หรือวางที่อยู่รูปคอร์ด" required>
+      <button>บันทึก</button>
+    </form>
+  </div>
+</section>
+
+<script>
+const SITE = "https://chordtabs.in.th";
+
+// [วง, ชื่อเพลง, ชื่อไฟล์รูปคอร์ดใน /img/nm/ (เว้นว่าง = ยังหาไม่เจอ)]
+const SETS = [
+  { name: "ชุดที่ 1", first: 0, songs: [
+    ["Only Monday", "บรรยากาศ", "54957"],
+    ["Zeal", "สองรัก", "c0000702"],
+    ["Little John", "ข้าแค่โดนทิ้ง", "66716"],
+    ["Big Ass", "แดนเนรมิต", "c0000239"],
+    ["Clash", "ไออุ่นรัก", "c0001137"],
+    ["dRamastream", "ด้วยความคิดถึง", "c0015101"],
+    ["RichManToy", "อ๊อด ๆ", "c0015307"],
+    ["หิน เหล็ก ไฟ", "หวาดระแวง", "4555"],
+    ["RichManToy", "กระเป๋าแบนแฟนยิ้ม", "c0015304"],
+  ]},
+  { name: "ชุดที่ 2", first: 1, songs: [
+    ["อูโน่หลาวทอง x แมวในคอ", "ย้าย่ายะ (YAYAYA)", "70732"],
+    ["Helmetheads", "อันเฟรนด์ (Unfriend)", "15318"],
+    ["Three Man Down", "รักใครไม่ไหว", "65023"],
+    ["Helmetheads", "อินสตาแกรม (INSTAGRAM)", "13056"],
+    ["Sweet Mullet", "ตอบ", "c0007301"],
+    ["Bodyslam", "อากาศ", "c0002110"],
+    ["Big Ass", "ก่อนตาย", "c0000209"],
+    ["Bodyslam", "คนที่ถูกรัก", "c0002101"],
+    ["Three Man Down", "ถ้าเธอรักฉันจริง", "43194"],
+    ["Moderndog", "ก่อน", "c9000506"],
+    ["ขอนแก่น", "ลืม", "c0006002"],
+    ["The Yers", "คืนที่ปวดร้าว", "c0067504(1)"],
+    ["Little John", "สุดแต่ใจจะไขว่คว้า", "63845"],
+    ["Big Ass", "กากี", ""],
+    ["Paradox", "ฤดูร้อน", "c0000313"],
+    ["Little John", "ฉันไม่ต้องการตัวเธอในตอนนี้", "61506"],
+    ["Zeal", "แผลสด", "47842"],
+    ["Moderndog", "บุษบา", "c9000501"],
+    ["COCKTAIL", "คุกเข่า", "c0027610"],
+    ["Bodyslam", "ความเชื่อ", "c0002104"],
+    ["The Yers", "เสพติดความเจ็บปวด", "11588"],
+    ["Blackhead", "เพียงกระซิบ", "c0001301"],
+    ["Potato", "เพียงพอ", "c9000302"],
+    ["Tattoo Colour", "ขาหมู", "c0001712"],
+  ]},
+  { name: "ชุดที่ 3", first: 1, songs: [
+    ["Big Ass", "เล่นของสูง", "c0000214"],
+    ["Sweet Mullet", "เพลงของคนโง่", "c0007302"],
+    ["Big Ass", "ปลุกใจเสือป่า", "c0000201"],
+    ["Bodyslam", "ยาพิษ", "c0002130"],
+    ["Potato", "ยื้อ", "c9000330"],
+    ["Retrospect", "ไม่มีเธอ", "c0004902"],
+  ]},
+];
+
+const $ = id => document.getElementById(id);
+const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const imgUrl = file => `${SITE}/img/nm/${file}${file.includes(".") ? "" : ".png"}`;
+const TITLE = "สมุดคอร์ดของฉัน";
+
+let added = load("chordbook.added", []);
+let fixed = load("chordbook.fixed", {});
+let songs = [];      // เพลงในรายการเรียงตามลำดับ ใช้กับปุ่มก่อนหน้า/ถัดไป
+let current = -1;    // ลำดับในรายการ (-1 = เพลงจากการค้นหา หรืออยู่หน้ารายการ)
+let shown = null;    // เพลงที่เปิดดูอยู่
+let cameFromList = false, listScroll = 0;
+
+// ---- ค้นหา ----
+const words = () => $("q").value.toLowerCase().split(/\s+/).filter(Boolean);
+const flat = text => text.replace(/\s+/g, "");
+const matches = (hay, hayFlat, list) => list.every(w => hay.includes(w) || hayFlat.includes(w));
+
+let indexPromise = null;
+function loadIndex() {
+  indexPromise ??= fetch("index.json")
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(rows => rows.map(([id, t, a, file]) => {
+      const hay = (t + " " + a).toLowerCase();
+      return { id: "ct|" + id, num: id, t, a, img: imgUrl(file === 0 ? String(id) : file), hay, hayFlat: flat(hay), name: flat(t.toLowerCase()) };
+    }))
+    .catch(e => { indexPromise = null; throw e; });
+  return indexPromise;
+}
+
+function card(song, num, onclick) {
+  const b = document.createElement("button");
+  b.className = "song" + (song.img ? "" : " missing");
+  b.innerHTML = '<span class="num"></span><span><span class="title"></span><span class="artist"></span></span>';
+  b.querySelector(".num").textContent = num;
+  b.querySelector(".title").textContent = song.t;
+  b.querySelector(".artist").textContent = song.a + (song.img ? "" : " · ยังไม่มีคอร์ด");
+  b.onclick = () => { cameFromList = true; listScroll = window.scrollY; onclick(); };
+  return b;
+}
+
+function build() {
+  const sets = SETS.map(s => ({
+    name: s.name, first: s.first,
+    songs: s.songs.map(([a, t, file]) => {
+      const id = a + "|" + t;
+      return { id, a, t, img: fixed[id] || (file ? imgUrl(file) : "") };
+    })
+  }));
+  if (added.length) sets.push({ name: "เก็บเพิ่ม", first: 1, songs: added });
+
+  songs = [];
+  $("sets").replaceChildren(...sets.map(set => {
+    const box = document.createElement("section");
+    const head = document.createElement("h2");
+    head.textContent = `${set.name} · ${set.songs.length} เพลง`;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    set.songs.forEach((song, i) => {
+      const index = songs.push(song) - 1;
+      const b = card(song, set.first + i, () => { location.hash = index; });
+      b.dataset.search = (song.t + " " + song.a).toLowerCase();
+      grid.append(b);
+    });
+    box.append(head, grid);
+    return box;
+  }));
+  filter();
+}
+
+function filter() {
+  const list = words();
+  for (const box of $("sets").children) {
+    let any = false;
+    for (const b of box.querySelectorAll(".song")) {
+      b.hidden = !matches(b.dataset.search, flat(b.dataset.search), list);
+      any ||= !b.hidden;
+    }
+    box.hidden = !any;
+  }
+  searchWeb();
+}
+
+async function searchWeb() {
+  const query = $("q").value;
+  const list = words();
+  const active = list.join("").length >= 2;
+  $("web").hidden = !active;
+  if (!active) return;
+  $("webnote").textContent = "กำลังค้นหา…";
+  let index;
+  try { index = await loadIndex(); }
+  catch {
+    if (query === $("q").value) { $("hits").replaceChildren(); $("webnote").textContent = "โหลดรายชื่อเพลงไม่ได้ (ต้องเปิดผ่านเว็บออนไลน์และต่ออินเทอร์เน็ต)"; }
+    return;
+  }
+  if (query !== $("q").value) return;   // พิมพ์ต่อไปแล้ว ใช้ผลของคำล่าสุด
+  const q = list.join("");
+  const rank = s => s.name === q ? 0 : s.name.startsWith(q) ? 1 : 2;
+  const found = index.filter(s => matches(s.hay, s.hayFlat, list)).sort((x, y) => rank(x) - rank(y) || x.num - y.num);
+  $("hits").replaceChildren(...found.slice(0, 60).map(s => card(s, "♪", () => { location.hash = "s" + s.num; })));
+  $("webnote").textContent = !found.length ? "ไม่พบเพลง" : found.length > 60 ? `พบ ${found.length} เพลง แสดง 60 อันแรก พิมพ์ชื่อวงเพิ่มเพื่อให้แคบลง` : `พบ ${found.length} เพลง`;
+}
+
+// ---- หน้าแผ่นคอร์ด ----
+const inSets = song => songs.some(s => !added.includes(s) && s.img === song.img);
+
+function updateKeep() {
+  const saved = shown && added.some(s => s.id === shown.id);
+  $("keep").hidden = !shown || !shown.img || (!saved && (current >= 0 || inSets(shown)));
+  $("keep").textContent = saved ? "✓ เก็บแล้ว" : "＋ เก็บ";
+}
+
+function showMissing(message) {
+  $("sheet").hidden = true;
+  $("nosheet").hidden = false;
+  $("why").textContent = message;
+  $("fix").reset();
+  $("fix").hidden = current < 0;
+}
+
+async function render() {
+  const hash = location.hash.slice(1);
+  let song = null;
+  current = -1;
+  if (/^\d+$/.test(hash)) {
+    current = songs[hash] ? Number(hash) : -1;
+    song = songs[current] ?? null;
+  } else if (/^s\d+$/.test(hash)) {
+    const id = "ct|" + hash.slice(1);
+    song = added.find(s => s.id === id) ?? await loadIndex().then(all => all.find(s => s.id === id), () => null);
+    if (location.hash.slice(1) !== hash) return;   // เปลี่ยนหน้าไปแล้วระหว่างรอ
+  }
+  shown = song;
+  stopScroll();
+  $("list").hidden = !!song;
+  $("view").hidden = !song;
+  if (!song) {
+    document.title = TITLE;
+    keepAwake(false);
+    window.scrollTo(0, listScroll);
+    return;
+  }
+
+  document.title = `${song.t} - ${song.a}`;
+  $("now").textContent = `${song.t} — ${song.a}`;
+  $("prev").disabled = current <= 0;
+  $("next").disabled = current < 0 || current === songs.length - 1;
+  updateKeep();
+  $("nosheet").hidden = true;
+  const img = $("sheet");
+  img.removeAttribute("src");
+  img.hidden = !song.img;
+  img.alt = `คอร์ด ${song.t} ${song.a}`;
+  if (song.img) {
+    img.onerror = () => {
+      window.caches?.open("sheets").then(c => c.delete(song.img));   // ไม่ให้จำรูปที่โหลดเสีย
+      showMissing("โหลดรูปคอร์ดไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่");
+    };
+    img.src = song.img;
+  } else {
+    showMissing("ยังไม่มีรูปคอร์ดของเพลงนี้");
+  }
+  window.scrollTo(0, 0);
+  keepAwake(true);
+}
+
+const go = step => { if (current >= 0 && songs[current + step]) location.replace("#" + (current + step)); };
+const toList = () => { if (cameFromList) history.back(); else location.replace("#"); };
+
+// ---- เลื่อนหน้าอัตโนมัติ ----
+let frame = 0, last = 0, pos = 0, touching = false;
+function tick(time) {
+  if (touching) pos = window.scrollY;   // ใช้นิ้วเลื่อนเองได้ แล้วเลื่อนต่อจากจุดนั้น
+  else {
+    pos += (time - last) / 1000 * Number($("speed").value);
+    window.scrollTo(0, pos);
+    if (pos >= document.documentElement.scrollHeight - innerHeight) return stopScroll();
+  }
+  last = time;
+  frame = requestAnimationFrame(tick);
+}
+function stopScroll() {
+  cancelAnimationFrame(frame);
+  frame = 0;
+  $("scroll").classList.remove("on");
+}
+function toggleScroll() {
+  if (frame) return stopScroll();
+  pos = window.scrollY;
+  last = performance.now();
+  $("scroll").classList.add("on");
+  frame = requestAnimationFrame(tick);
+}
+
+// ---- ปัดซ้าย/ขวาเพื่อเปลี่ยนเพลง ----
+let startX = 0, startY = 0, swipe = false;
+addEventListener("touchstart", e => {
+  touching = true;
+  swipe = e.touches.length === 1 && !e.target.closest("#bar, #nosheet") && (window.visualViewport?.scale ?? 1) < 1.05;
+  startX = e.touches[0].clientX;
+  startY = e.touches[0].clientY;
+}, { passive: true });
+addEventListener("touchend", e => {
+  touching = e.touches.length > 0;
+  const dx = e.changedTouches[0].clientX - startX, dy = e.changedTouches[0].clientY - startY;
+  if (swipe && Math.abs(dx) > 80 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+}, { passive: true });
+addEventListener("touchcancel", () => { touching = false; swipe = false; }, { passive: true });
+
+// ---- กันจอดับระหว่างเล่น ----
+let lock = null;
+async function keepAwake(on) {
+  try {
+    if (on && (!lock || lock.released)) lock = await navigator.wakeLock.request("screen");
+    else if (!on && lock) { await lock.release(); lock = null; }
+  } catch { /* เบราว์เซอร์ไม่รองรับ */ }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && shown) keepAwake(true); });
+
+// ---- ปุ่มและคีย์ลัด ----
+$("back").onclick = toList;
+$("prev").onclick = () => go(-1);
+$("next").onclick = () => go(1);
+$("scroll").onclick = toggleScroll;
+$("speed").value = load("chordbook.speed", 25);
+$("speed").oninput = () => save("chordbook.speed", $("speed").value);
+function setFit(on) {
+  $("sheet").classList.toggle("fit", on);
+  $("fit").classList.toggle("on", on);
+  save("chordbook.fit", on);
+}
+$("fit").onclick = () => { stopScroll(); setFit(!$("sheet").classList.contains("fit")); };
+setFit(load("chordbook.fit", false));
+
+let timer = 0;
+$("q").oninput = () => { listScroll = 0; clearTimeout(timer); timer = setTimeout(filter, 150); };
+$("q").onkeydown = e => {
+  if (e.key !== "Enter") return;
+  clearTimeout(timer);
+  filter();
+  const first = $("sets").querySelector("section:not([hidden]) .song:not([hidden])") ?? $("hits").querySelector(".song");
+  first?.click();
+};
+
+document.addEventListener("keydown", e => {
+  if (!shown || e.target.matches("input") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "Escape") toList();
+  else if (e.key === "ArrowLeft") go(-1);
+  else if (e.key === "ArrowRight") go(1);
+  else if (e.key === " ") { e.preventDefault(); toggleScroll(); }
+});
+
+$("keep").onclick = () => {
+  const saved = added.some(s => s.id === shown.id);
+  if (saved && !confirm("ลบเพลงนี้ออกจากรายการ?")) return;
+  const { id, t, a, img } = shown;
+  added = saved ? added.filter(s => s.id !== id) : [...added, { id, t, a, img }];
+  save("chordbook.added", added);
+  build();
+  if (current >= 0) toList(); else updateKeep();
+};
+$("find").onclick = () => {
+  $("q").value = shown.t + " " + shown.a;
+  listScroll = 0;
+  filter();
+  toList();
+};
+$("fix").onsubmit = e => {
+  e.preventDefault();
+  const url = new FormData(e.target).get("img");
+  const song = songs[current];
+  if (added.includes(song)) { song.img = url; save("chordbook.added", added); }
+  else { fixed[song.id] = url; save("chordbook.fixed", fixed); }
+  build();
+  render();
+};
+
+// ---- ใช้ออฟไลน์ ----
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  navigator.serviceWorker.register("sw.js");
+  navigator.serviceWorker.ready.then(() => { $("offline").hidden = false; });
+}
+$("offline").onclick = async () => {
+  const button = $("offline");
+  if (!navigator.serviceWorker.controller) { button.textContent = "ปิดแล้วเปิดหน้านี้ใหม่หนึ่งครั้ง แล้วกดอีกที"; return; }
+  button.disabled = true;
+  const list = songs.filter(s => s.img);
+  let done = 0, failed = 0;
+  for (const s of list) {
+    await new Promise(next => {
+      const i = new Image();
+      i.referrerPolicy = "no-referrer";
+      i.onload = next;
+      i.onerror = () => { failed++; next(); };
+      i.src = s.img;
+    });
+    button.textContent = `กำลังเก็บ ${++done}/${list.length}`;
+  }
+  await loadIndex().catch(() => {});   // ให้ค้นหาได้ตอนออฟไลน์ด้วย
+  button.textContent = failed ? `เก็บได้ ${done - failed}/${list.length} เพลง กดเพื่อลองใหม่` : `✓ เก็บครบ ${done} เพลงแล้ว`;
+  button.disabled = false;
+};
+
+// โหมดพอดีจอต้องรู้ความสูงแถบด้านบน ซึ่งเปลี่ยนตามความกว้างจอ
+new ResizeObserver(() => document.documentElement.style.setProperty("--bar", $("bar").offsetHeight + "px")).observe($("bar"));
+history.scrollRestoration = "manual";
+window.addEventListener("hashchange", render);
+build();
+render();
+</script>
+</body>
+</html>
